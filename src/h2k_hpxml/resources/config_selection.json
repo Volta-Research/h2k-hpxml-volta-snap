@@ -525,7 +525,7 @@
         },
         "map": {
             "Central split system": "air-to-air",
-            "Central single package system": "packaged terminal heat pump",
+            "Central single package system": "air-to-air",
             "Mini-split ductless": "mini-split",
             "Ductless Mini- or Multi-split system": "mini-split",
             "Compact Ducted Mini- or Multi-split system": "mini-split",
