@@ -4,6 +4,21 @@ from ..utils import units
 
 # TODO: Flue diameter not handled
 
+# HOT2000 relates steady-state efficiency (SS) to AFUE, both in percent: 95% AFUE is 98.2% SS and 90% AFUE is 93% SS.
+# So SS = 1.04 * AFUE - 0.60. OpenStudio-HPXML only takes AFUE for furnaces and boilers.
+SS_SLOPE = 1.04
+SS_OFFSET = 0.60
+
+def steady_state_to_afue(steady_state_fraction):
+    # AFUE (fraction) for a HOT2000 steady-state efficiency (fraction), from SS = 1.04 * AFUE - 0.60 (percent).
+    return round((steady_state_fraction * 100 + SS_OFFSET) / SS_SLOPE / 100, 4)
+
+
+def _afue(efficiency_fraction, is_steady_state):
+    if str(is_steady_state).lower() == "true":
+        return steady_state_to_afue(efficiency_fraction)
+    return efficiency_fraction
+
 
 # Translates data from the "Type1" heating system section of h2k
 def get_primary_heating_system(h2k_dict, model_data):
@@ -172,11 +187,9 @@ def get_furnace(type1_data, model_data):
 
     furnace_capacity = h2k.get_number_field(type1_data, "furnace_capacity")
 
-    furnace_efficiency = h2k.get_number_field(type1_data, "furnace_efficiency")
-
-    # TODO: The documentation makes it look like the Units can be set to "Percent", but this throws an error when simulating
-    # Currently hardcoded to AFUE
+    # OpenStudio-HPXML takes AFUE only
     is_steady_state = obj.get_val(type1_data, "Specifications,@isSteadyState")
+    furnace_efficiency = _afue(h2k.get_number_field(type1_data, "furnace_efficiency"), is_steady_state)
 
     furnace_sizing_factor = h2k.get_number_field(type1_data, "furnace_sizing_factor")
     is_auto_sized = (
@@ -195,7 +208,7 @@ def get_furnace(type1_data, model_data):
             "heat_pump_backup_system": "furnace",
             "heat_pump_backup_fuel": furnace_fuel_type,
             "heat_pump_backup_efficiency": furnace_efficiency,
-            "heat_pump_backup_eff_unit": "Percent" if is_steady_state else "AFUE",
+            "heat_pump_backup_eff_unit": "AFUE",
             "heat_pump_backup_autosized": is_auto_sized,
             "heat_pump_backup_capacity": furnace_capacity,
             "heat_pump_backup_system_id": model_data.get_system_id("primary_heating"),
@@ -257,11 +270,9 @@ def get_boiler(type1_data, model_data):
 
     boiler_capacity = h2k.get_number_field(type1_data, "furnace_capacity")
 
-    boiler_efficiency = h2k.get_number_field(type1_data, "furnace_efficiency")
-
-    # TODO: The documentation makes it look like the Units can be set to "Percent", but this throws an error when simulating
-    # Currently hardcoded to AFUE
+    # OpenStudio-HPXML takes AFUE only
     is_steady_state = obj.get_val(type1_data, "Specifications,@isSteadyState")
+    boiler_efficiency = _afue(h2k.get_number_field(type1_data, "furnace_efficiency"), is_steady_state)
 
     boiler_sizing_factor = h2k.get_number_field(type1_data, "furnace_sizing_factor")
     is_auto_sized = (
@@ -303,7 +314,7 @@ def get_boiler(type1_data, model_data):
             "heat_pump_backup_system": "boiler",
             "heat_pump_backup_fuel": boiler_fuel_type,
             "heat_pump_backup_efficiency": boiler_efficiency,
-            "heat_pump_backup_eff_unit": "Percent" if is_steady_state else "AFUE",
+            "heat_pump_backup_eff_unit": "AFUE",
             "heat_pump_backup_autosized": is_auto_sized,
             "heat_pump_backup_capacity": boiler_capacity,
             "heat_pump_backup_system_id": model_data.get_system_id("primary_heating"),
@@ -319,7 +330,7 @@ def get_boiler(type1_data, model_data):
     # Determine the ElectricAuxiliaryEnergy [kWh/y] from the results of the h2k file
     # TODO: figure out how this works for supplementary heating systems
     results = model_data.get_results()
-    electric_aux_energy = 0
+    electric_aux_energy = None  # None: no HOT2000 results to derive it from
     if results != {}:
         tot_elec_heating_GJ = float(
             obj.get_val(results, "Annual,Consumption,Electrical,@spaceHeating")
@@ -361,9 +372,9 @@ def get_boiler(type1_data, model_data):
             "Value": boiler_efficiency,
         },
         "FractionHeatLoadServed": 1,
-        "ElectricAuxiliaryEnergy": round(
-            electric_aux_energy, 1
-        ),  # Without this, HPXML assumes 330 kWh/y for oil and 170 kWh/y for gas boilers
+        # Without this, OpenStudio-HPXML assumes 330 kWh/y for oil and 170 kWh/y for gas boilers. Without HOT2000
+        # results it is omitted rather than written as 0, which would drop the pump energy.
+        **_aux_energy_fields(electric_aux_energy, model_data),
         **(
             {"extension": {"HeatingAutosizingFactor": boiler_sizing_factor}}
             if is_auto_sized
@@ -398,6 +409,19 @@ def get_boiler(type1_data, model_data):
     # model_data.set_heating_distribution_type("air_regular velocity")
 
     return boiler_dict
+
+
+NO_RESULTS_AUX_ENERGY_WARNING = (
+    "The h2k file has no HOT2000 results, so the boiler's electric auxiliary energy (circulation pump) cannot be "
+    "derived from them. ElectricAuxiliaryEnergy is omitted and OpenStudio-HPXML applies its default."
+)
+
+def _aux_energy_fields(electric_aux_energy, model_data):
+    # ElectricAuxiliaryEnergy (kWh/y) when it was derived from HOT2000 results; otherwise nothing, with a warning.
+    if electric_aux_energy is None:
+        model_data.add_warning_message({"message": NO_RESULTS_AUX_ENERGY_WARNING})
+        return {}
+    return {"ElectricAuxiliaryEnergy": round(electric_aux_energy, 1)}
 
 
 def get_fireplace(type1_data, model_data):
@@ -541,7 +565,7 @@ def get_p9_heating_system(type1_data, model_data):
 
     # Determine the ElectricAuxiliaryEnergy [kWh/y] from the results of the h2k file
     results = model_data.get_results()
-    electric_aux_energy = 0
+    electric_aux_energy = None  # None: no HOT2000 results to derive it from
     if results != {}:
         tot_elec_heating_GJ = float(
             obj.get_val(results, "Annual,Consumption,Electrical,@spaceHeating")
@@ -573,9 +597,8 @@ def get_p9_heating_system(type1_data, model_data):
             "Value": p9_composite_heating_eff,
         },
         "FractionHeatLoadServed": 1,
-        "ElectricAuxiliaryEnergy": round(
-            electric_aux_energy, 1
-        ),  # Without this, HPXML assumes 330 kWh/y for oil and 170 kWh/y for gas boilers
+        # Omitted without HOT2000 results (see get_boiler)
+        **_aux_energy_fields(electric_aux_energy, model_data),
     }
 
     # No pilot light info for P9s
