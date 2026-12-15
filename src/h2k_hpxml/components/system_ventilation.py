@@ -84,6 +84,9 @@ def get_ventilator(sys_data, ind, vent_hours_per_day, is_whole_house, model_data
     if ventilator_type in ["bath", "kitchen"]:
         ventilator = {
             "SystemIdentifier": {"@id": f"VentilationFan{ind}"},
+            # HOT2000 lists each fan on its own, so each is one fan. Without Count, OpenStudio-HPXML counts every bath
+            # fan once per bathroom (NumberofBathrooms).
+            "Count": 1,
             "FanType": fan_type,  # "exhaust only", "supply only", "balanced"
             "RatedFlowRate": rated_flow_rate,
             "HoursInOperation": (

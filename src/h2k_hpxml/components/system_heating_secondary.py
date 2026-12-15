@@ -218,10 +218,11 @@ def get_fireplace(system_data, fraction_floor_area, model_data):
 
     # Same options as furnace
     fireplace_fuel_type = h2k.get_selection_field(system_data, "furnace_fuel_type")
+    fireplace_pilot_light = h2k.get_number_field(system_data, "suppl_heating_pilot_light")
 
     fireplace_dict = {
         "SystemIdentifier": {"@id": f"SupplHeatingSystem{rank}"},
-        "HeatingSystemType": {"Fireplace": None},  # potential to add pilot light info later
+        "HeatingSystemType": {"Fireplace": None},
         "HeatingSystemFuel": fireplace_fuel_type,
         "HeatingCapacity": fireplace_capacity,
         "AnnualHeatingEfficiency": {
@@ -230,6 +231,12 @@ def get_fireplace(system_data, fraction_floor_area, model_data):
         },
         "FractionHeatLoadServed": fraction_floor_area,
     }
+
+    # Standing pilot light (HOT2000 Specifications @pilotLight), on fuel-fired units only.
+    if fireplace_pilot_light > 0 and fireplace_fuel_type != "electricity":
+        fireplace_dict["HeatingSystemType"] = {
+            "Fireplace": {"PilotLight": "true", "extension": {"PilotLightBtuh": fireplace_pilot_light}}
+        }
 
     return fireplace_dict
 
@@ -240,6 +247,7 @@ def get_stove(system_data, fraction_floor_area, model_data):
     stove_efficiency = h2k.get_number_field(system_data, "suppl_heating_efficiency")
 
     stove_fuel_type = h2k.get_selection_field(system_data, "furnace_fuel_type")
+    stove_pilot_light = h2k.get_number_field(system_data, "suppl_heating_pilot_light")
 
     stove_dict = {
         "SystemIdentifier": {"@id": f"SupplHeatingSystem{rank}"},
@@ -252,6 +260,12 @@ def get_stove(system_data, fraction_floor_area, model_data):
         },
         "FractionHeatLoadServed": fraction_floor_area,
     }
+
+    # Standing pilot light (HOT2000 Specifications @pilotLight), on fuel-fired units only.
+    if stove_pilot_light > 0 and stove_fuel_type != "electricity":
+        stove_dict["HeatingSystemType"] = {
+            "Stove": {"PilotLight": "true", "extension": {"PilotLightBtuh": stove_pilot_light}}
+        }
 
     return stove_dict
 

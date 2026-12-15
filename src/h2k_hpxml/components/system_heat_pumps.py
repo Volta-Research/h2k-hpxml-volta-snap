@@ -153,6 +153,9 @@ def get_heat_pump(h2k_dict, model_data):
     hp_heating_eff = h2k.get_number_field(type2_data, "heat_pump_heating_efficiency")
     hp_cooling_eff = h2k.get_number_field(type2_data, "heat_pump_cooling_efficiency")
     hp_capacity = h2k.get_number_field(type2_data, "heat_pump_capacity")
+    # HOT2000's sizing factor (Specifications @sizingFactor) for an autosized heat pump; 1 when missing or not above 0.
+    hp_sizing_factor = h2k.get_number_field(type2_data, "heat_pump_sizing_factor") or 0
+    hp_sizing_factor = hp_sizing_factor if hp_sizing_factor > 0 else 1
     is_auto_sized = (
         "Calculated" == obj.get_val(type2_data, "Specifications,OutputCapacity,English")
         or hp_capacity == 0
@@ -270,8 +273,19 @@ def get_heat_pump(h2k_dict, model_data):
             )
             compressor_fields, backup_fields = temperature_and_backup_fields("mini-split")
 
+            # HOT2000's compact ducted unit has short duct runs with supply and return outlets: OpenStudio-HPXML models
+            # a mini-split with a DistributionSystem as ducted (ducted fan power default).
+            is_ducted_mini_split = (
+                obj.get_val(type2_data, "Equipment,Type,English") == "Compact Ducted Mini- or Multi-split system"
+            )
+
             heat_pump_dict = {
                 "SystemIdentifier": {"@id": model_data.get_system_id("heat_pump")},
+                **(
+                    {"DistributionSystem": {"@idref": model_data.get_system_id("hvac_air_distribution")}}
+                    if is_ducted_mini_split
+                    else {}
+                ),
                 "HeatPumpType": "mini-split",
                 "HeatPumpFuel": "electricity",
                 **({} if is_auto_sized else {"HeatingCapacity": hp_capacity}),
@@ -280,13 +294,16 @@ def get_heat_pump(h2k_dict, model_data):
                 # OS-HPXML requires mini-split compressor type to be variable speed
                 "CompressorType": "variable speed",
                 **compressor_fields,
-                "CoolingSensibleHeatFraction": cooling_sensible_heat_fraction,
+                "CoolingSensibleHeatFraction": (
+                    cooling_sensible_heat_fraction if heating_and_cooling else 0.76
+                ),
                 **backup_fields,
                 "FractionHeatLoadServed": 1,
-                "FractionCoolLoadServed": 1,
+                "FractionCoolLoadServed": 1 if heating_and_cooling else 0,
+                # SEER = 10 is a placeholder to prevent hpxml from crashing, but it's only used when the HP is in heating-only mode
                 "AnnualCoolingEfficiency": {
                     "Units": "SEER",  # only option
-                    "Value": round(hp_cooling_seer, 2),
+                    "Value": round(hp_cooling_seer, 2) if heating_and_cooling else 10,
                 },
                 "AnnualHeatingEfficiency": {
                     "Units": "HSPF",  # only option
@@ -298,14 +315,17 @@ def get_heat_pump(h2k_dict, model_data):
                     },  # Based on h2k HP curve
                     **(
                         {
-                            "HeatingAutosizingFactor": 1,
-                            "CoolingAutosizingFactor": 1,
+                            "HeatingAutosizingFactor": hp_sizing_factor,
+                            "CoolingAutosizingFactor": hp_sizing_factor,
                         }
                         if is_auto_sized
                         else {}
                     ),
                 },
             }
+
+            if is_ducted_mini_split:
+                model_data.set_ac_hp_distribution_type("air_regular velocity")
 
         else:
             # air-to-air
@@ -346,8 +366,8 @@ def get_heat_pump(h2k_dict, model_data):
                     },  # Based on h2k HP curve
                     **(
                         {
-                            "HeatingAutosizingFactor": 1,
-                            "CoolingAutosizingFactor": 1,
+                            "HeatingAutosizingFactor": hp_sizing_factor,
+                            "CoolingAutosizingFactor": hp_sizing_factor,
                         }
                         if is_auto_sized
                         else {}
@@ -372,13 +392,16 @@ def get_heat_pump(h2k_dict, model_data):
             **({} if is_auto_sized else {"CoolingCapacity": hp_capacity}),
             "CompressorType": "single stage",
             **compressor_fields,
-            "CoolingSensibleHeatFraction": cooling_sensible_heat_fraction,
+            "CoolingSensibleHeatFraction": (
+                cooling_sensible_heat_fraction if heating_and_cooling else 0.76
+            ),
             **backup_fields,
             "FractionHeatLoadServed": 1,
-            "FractionCoolLoadServed": 1,
+            "FractionCoolLoadServed": 1 if heating_and_cooling else 0,
+            # EER = 16 is a placeholder to prevent hpxml from crashing, but it's only used when the HP is in heating-only mode
             "AnnualCoolingEfficiency": {
                 "Units": "EER",  # only option
-                "Value": round(hp_cooling_eer, 2),
+                "Value": round(hp_cooling_eer, 2) if heating_and_cooling else 16,
             },
             "AnnualHeatingEfficiency": {
                 "Units": "COP",  # only option
@@ -388,8 +411,8 @@ def get_heat_pump(h2k_dict, model_data):
             **(
                 {
                     "extension": {
-                        "HeatingAutosizingFactor": 1,
-                        "CoolingAutosizingFactor": 1,
+                        "HeatingAutosizingFactor": hp_sizing_factor,
+                        "CoolingAutosizingFactor": hp_sizing_factor,
                     }
                 }
                 if is_auto_sized

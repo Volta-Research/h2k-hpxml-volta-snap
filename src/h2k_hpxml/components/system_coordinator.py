@@ -27,7 +27,11 @@ from .system_heating_secondary import get_secondary_heating_systems
 from .system_hot_water import get_hot_water_systems
 from .system_hot_water_distribution import get_hot_water_distribution
 from .system_hvac_control import get_hvac_control
-from .system_hvac_distribution import get_hvac_distribution
+from .system_hvac_distribution import (
+    apply_air_handler_fan_motor_type,
+    get_air_handler_fan_motor_type,
+    get_hvac_distribution,
+)
 from .system_solar_generation import get_solar_generation
 from .system_ventilation import get_ventilation_systems
 from .system_water_fixtures import get_water_fixtures
@@ -69,6 +73,12 @@ def get_systems(h2k_dict, model_data):
     # Heat Pumps handled here
     heat_pump_result = get_heat_pump(h2k_dict, model_data)
     # If backup type is integrated, get rid of the heating system
+
+    # Air handler fan motor type from HOT2000's Type 1 fans
+    apply_air_handler_fan_motor_type(
+        [primary_heating_result, air_conditioning_result, heat_pump_result],
+        get_air_handler_fan_motor_type(h2k_dict),
+    )
 
     # Always produces a complete dictionary, includes set point information.
     hvac_control_result = get_hvac_control(h2k_dict, model_data)

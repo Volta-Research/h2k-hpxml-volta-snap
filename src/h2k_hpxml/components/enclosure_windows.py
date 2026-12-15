@@ -41,7 +41,9 @@ def get_windows(h2k_windows, parent_type, model_data):
 
             window_orientation = h2k.get_selection_field(window, "window_direction")
 
-            has_overhang = window_header_height != 0 and window_overhang_width != 0
+            # An overhang flush with the window head (header height 0) is still an overhang: OpenStudio-HPXML accepts
+            # DistanceToTopOfWindow 0, so only the depth decides.
+            has_overhang = window_overhang_width > 0
 
             if window_header_height < 0:
                 model_data.add_warning_message(

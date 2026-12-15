@@ -424,6 +424,24 @@ def _aux_energy_fields(electric_aux_energy, model_data):
     return {"ElectricAuxiliaryEnergy": round(electric_aux_energy, 1)}
 
 
+def _add_pilot_light(system_dict, system_type, pilot_light_btuh, model_data):
+    """Write a standing pilot light (HOT2000 Specifications @pilotLight, MJ/day, converted to Btu/h) on a fuel-fired
+    furnace, boiler, fireplace or stove, and record its annual energy for the results comparison."""
+    if not pilot_light_btuh or pilot_light_btuh <= 0 or system_dict.get("HeatingSystemFuel") == "electricity":
+        return system_dict
+    system_dict["HeatingSystemType"] = {
+        system_type: {"PilotLight": "true", "extension": {"PilotLightBtuh": pilot_light_btuh}}
+    }
+    model_data.set_building_details(
+        {
+            "primary_pilot_light_GJpery": units.convert_unit(pilot_light_btuh, "daily_energy", "BTU/h", "MJ/day")
+            * 365
+            / 1000
+        }
+    )
+    return system_dict
+
+
 def get_fireplace(type1_data, model_data):
     # Furnace field keys still work here because the structure is either a furnace or boiler
     fireplace_capacity = h2k.get_number_field(type1_data, "furnace_capacity")
@@ -442,6 +460,7 @@ def get_fireplace(type1_data, model_data):
     fireplace_flue_diameter = h2k.get_number_field(type1_data, "furnace_flue_diameter")
 
     fireplace_fuel_type = h2k.get_selection_field(type1_data, "furnace_fuel_type")
+    fireplace_pilot_light = h2k.get_number_field(type1_data, "furnace_pilot_light")
 
     model_data.set_building_details(
         {
@@ -462,7 +481,7 @@ def get_fireplace(type1_data, model_data):
     # TODO: confirm desired behaviour around auto-sizing
     fireplace_dict = {
         "SystemIdentifier": {"@id": model_data.get_system_id("primary_heating")},
-        "HeatingSystemType": {"Fireplace": None},  # potential to add pilot light info later
+        "HeatingSystemType": {"Fireplace": None},  # pilot light added by _add_pilot_light
         "HeatingSystemFuel": fireplace_fuel_type,
         **({} if is_auto_sized else {"HeatingCapacity": fireplace_capacity}),
         "AnnualHeatingEfficiency": {
@@ -477,7 +496,7 @@ def get_fireplace(type1_data, model_data):
         ),
     }
 
-    return fireplace_dict
+    return _add_pilot_light(fireplace_dict, "Fireplace", fireplace_pilot_light, model_data)
 
 
 def get_stove(type1_data, model_data):
@@ -497,6 +516,7 @@ def get_stove(type1_data, model_data):
     stove_flue_diameter = h2k.get_number_field(type1_data, "furnace_flue_diameter")
 
     stove_fuel_type = h2k.get_selection_field(type1_data, "furnace_fuel_type")
+    stove_pilot_light = h2k.get_number_field(type1_data, "furnace_pilot_light")
 
     model_data.set_building_details(
         {
@@ -517,7 +537,7 @@ def get_stove(type1_data, model_data):
     # TODO: confirm desired behaviour around auto-sizing
     stove_dict = {
         "SystemIdentifier": {"@id": model_data.get_system_id("primary_heating")},
-        "HeatingSystemType": {"Stove": None},  # potential to add pilot light info later
+        "HeatingSystemType": {"Stove": None},  # pilot light added by _add_pilot_light
         "HeatingSystemFuel": stove_fuel_type,
         **({} if is_auto_sized else {"HeatingCapacity": stove_capacity}),
         "AnnualHeatingEfficiency": {
@@ -530,7 +550,7 @@ def get_stove(type1_data, model_data):
         ),
     }
 
-    return stove_dict
+    return _add_pilot_light(stove_dict, "Stove", stove_pilot_light, model_data)
 
 
 def get_p9_heating_system(type1_data, model_data):

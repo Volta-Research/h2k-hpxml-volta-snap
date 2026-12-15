@@ -34,8 +34,6 @@ def get_skylights(h2k_skylights, skylight_attachment, model_data):
             window_shgc = h2k.get_number_field(window, "window_shgc")
             window_height = h2k.get_number_field(window, "window_height")  # [ft]
             window_width = h2k.get_number_field(window, "window_width")  # [ft]
-            window_header_height = h2k.get_number_field(window, "window_header_height")  # [ft]
-            window_overhang_width = h2k.get_number_field(window, "window_overhang_width")  # [ft]
             window_area = round(window_height * window_width, 2)
             total_skylight_area += window_area
 
@@ -46,8 +44,8 @@ def get_skylights(h2k_skylights, skylight_attachment, model_data):
 
             window_orientation = h2k.get_selection_field(window, "window_direction")
 
-            has_overhang = window_header_height != 0 or window_overhang_width != 0
-            distance_to_bottom = window_header_height + window_height if has_overhang else 0
+            # No Overhangs on skylights: OpenStudio-HPXML's Skylight has no overhang inputs (v1.12 ignores the element),
+            # so the HOT2000 header height and overhang width are not translated for skylights.
 
             new_skylight = {
                 "SystemIdentifier": {"@id": window_id},
@@ -61,17 +59,6 @@ def get_skylights(h2k_skylights, skylight_attachment, model_data):
                 #     "WinterShadingCoefficient": "0.85",
                 # },
                 # "FractionOperable": "0.67",
-                **(
-                    {
-                        "Overhangs": {
-                            "Depth": window_overhang_width,
-                            "DistanceToTopOfWindow": window_header_height,
-                            "DistanceToBottomOfWindow": distance_to_bottom,
-                        }
-                    }
-                    if has_overhang
-                    else {}
-                ),
                 **skylight_attachment,
                 "extension": {"H2kLabel": f"{skylight_label}"},
             }

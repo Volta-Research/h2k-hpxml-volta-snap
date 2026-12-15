@@ -697,6 +697,13 @@
             "hpxml": "HPXML,Building,BuildingDetails,Enclosure,AirInfiltration,extension,HasFlueOrChimneyInConditionedSpace"
         }
     },
+    "heat_pump_sizing_factor": {
+        "decimals": 2,
+        "address": {
+            "h2k": "Specifications,@sizingFactor",
+            "hpxml": "HPXML,Building,BuildingDetails,Systems,HVAC,HVACPlant,HeatPump,extension,HeatingAutosizingFactor"
+        }
+    },
     "ac_sizing_factor": {
         "decimals": 2,
         "address": {

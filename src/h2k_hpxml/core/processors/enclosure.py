@@ -20,6 +20,35 @@ from ...utils.logging import get_logger
 logger = get_logger(__name__)
 
 
+_CONDITIONED_SLAB_LOCATIONS = ("conditioned space", "basement - conditioned")
+_ATTICS = ("attic - vented", "attic - unvented")
+_OTHER_SPACES = ("other housing unit", "other heated space", "other multifamily buffer space", "other non-freezing space")
+
+
+def conditioned_floor_surfaces_area(slabs, floors):
+    """Sum of conditioned slab and floor areas (ft2), as OpenStudio-HPXML's ConditionedFloorArea check counts them:
+    slabs in conditioned space or a conditioned basement, and floors in conditioned space that are not over an attic
+    and are not ceilings to another unit or space."""
+
+    def area(surface):
+        try:
+            return float(surface.get("Area", 0) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    total = sum(area(slab) for slab in slabs if slab.get("InteriorAdjacentTo") in _CONDITIONED_SLAB_LOCATIONS)
+    for floor in floors:
+        if floor.get("InteriorAdjacentTo") != "conditioned space":
+            continue
+        exterior = floor.get("ExteriorAdjacentTo")
+        if exterior in _ATTICS:
+            continue
+        if exterior in _OTHER_SPACES and floor.get("FloorOrCeiling") == "ceiling":
+            continue
+        total += area(floor)
+    return total
+
+
 def process_enclosure_components(h2k_dict, hpxml_dict, model_data, add_test_wall):
     """
     Process all building enclosure components and update HPXML structure.
@@ -117,25 +146,26 @@ def process_enclosure_components(h2k_dict, hpxml_dict, model_data, add_test_wall
             **({"Doors": {"Door": doors}} if doors != [] else {}),
         }
 
-        # ConditionedFloorArea after components to ensure it aligns with areas provided in components
-        foundation_details = model_data.get_foundation_details()
-        total_foundation_area = sum([fnd["total_area"] for fnd in foundation_details])
-
-
+        # ConditionedFloorArea is H2K's above-grade plus below-grade heated floor area. Slab-on-grade and exposed
+        # floors are floors of above-grade storeys, already in the above-grade area, so they are not added again.
         # For a whole-MURB, h2k above-grade and below-grade heated floor areas already include
         # common spaces and non-residential units, so they are not added again here.
         ag_heated_floor_area = model_data.get_building_detail("ag_heated_floor_area")
         bg_heated_floor_area = model_data.get_building_detail("bg_heated_floor_area")
+        conditioned_floor_area = ag_heated_floor_area + bg_heated_floor_area
 
-        # Check here to ensure no errors in HPXML, since bg_heated_floor_area is an input in h2k that is separate from the actual component areas
-        if total_foundation_area > bg_heated_floor_area:
-            bg_heated_floor_area = total_foundation_area
+        # OpenStudio-HPXML requires ConditionedFloorArea >= the sum of conditioned slab and floor areas
+        # (EPvalidator.sch). H2K's heated areas are separate inputs from the component areas, so raise it to that
+        # sum only when it would otherwise fail validation.
+        surfaces_area = conditioned_floor_surfaces_area(slabs, floors)
+        if surfaces_area > conditioned_floor_area:
+            conditioned_floor_area = surfaces_area
 
         # Update the building construction dict with the final floor area
         building_const_dict = hpxml_dict["HPXML"]["Building"]["BuildingDetails"]["BuildingSummary"][
             "BuildingConstruction"
         ]
-        building_const_dict["ConditionedFloorArea"] = ag_heated_floor_area + bg_heated_floor_area
+        building_const_dict["ConditionedFloorArea"] = conditioned_floor_area
 
         logger.info(f"Heated Floor Area (ft2): {building_const_dict['ConditionedFloorArea']}")
         logger.debug("Building enclosure components processed successfully")

@@ -3,6 +3,71 @@ from collections import OrderedDict
 from ..core import data_utils as obj
 
 
+# HOT2000 has two fan sections: Type1/FansAndPump is the air handler fan in every
+# heating hour (a furnace, or a ducted heat pump heating, even when Type 1 is
+# baseboards), and Type2/<system>/CoolingParameters/FansAndPump is the fan in cooling
+# hours only. OpenStudio-HPXML gives the systems on one air handler a single fan and
+# rejects different motor types on one distribution system, so one section governs:
+# Type 1 when the air handler heats (a furnace or a heat pump on Type 2), otherwise
+# (a central AC with no ducted heating) the cooling section. hasEnergyEfficientMotor
+# "true" is an ECM (OpenStudio-HPXML "BPM"), otherwise a standard PSC motor. Fan
+# power stays at OpenStudio-HPXML's W/cfm default for the motor type: HOT2000's fan
+# wattage is a value at an airflow OpenStudio-HPXML only sizes during the run.
+TYPE2_HEAT_PUMPS = ("AirHeatPump", "GroundHeatPump", "WaterHeatPump")
+TYPE2_SYSTEMS = ("AirConditioning",) + TYPE2_HEAT_PUMPS
+
+
+def _type2_system(heating_cooling):
+    type2 = heating_cooling.get("Type2") if isinstance(heating_cooling, dict) else None
+    if not isinstance(type2, dict):
+        return None, {}
+    for key in TYPE2_SYSTEMS:
+        if isinstance(type2.get(key), dict):
+            return key, type2[key]
+    return None, {}
+
+
+def _motor_type(fans):
+    flag = fans.get("@hasEnergyEfficientMotor") if isinstance(fans, dict) else None
+    if flag is None:
+        return None
+    return "BPM" if str(flag).strip().lower() == "true" else "PSC"
+
+
+def get_air_handler_fan_motor_type(h2k_dict):
+    heating_cooling = obj.get_val(h2k_dict, "HouseFile,House,HeatingCooling") or {}
+    type1 = heating_cooling.get("Type1") if isinstance(heating_cooling, dict) else None
+    type1 = type1 if isinstance(type1, dict) else {}
+    type2_key, type2_system = _type2_system(heating_cooling)
+    if "Furnace" in type1 or type2_key in TYPE2_HEAT_PUMPS:
+        return _motor_type(type1.get("FansAndPump"))
+    if type2_key == "AirConditioning":
+        cooling_parameters = type2_system.get("CoolingParameters")
+        fans = cooling_parameters.get("FansAndPump") if isinstance(cooling_parameters, dict) else None
+        return _motor_type(fans)
+    return None
+
+
+def _uses_air_handler(system_dict):
+    if not system_dict or not system_dict.get("DistributionSystem"):
+        return False
+    if isinstance(system_dict.get("HeatingSystemType"), dict):
+        return "Furnace" in system_dict["HeatingSystemType"]
+    if "CoolingSystemType" in system_dict:
+        return system_dict["CoolingSystemType"] == "central air conditioner"
+    if "HeatPumpType" in system_dict:
+        return system_dict["HeatPumpType"] in ("air-to-air", "ground-to-air")
+    return False
+
+
+def apply_air_handler_fan_motor_type(system_dicts, motor_type):
+    if motor_type is None:
+        return
+    for system_dict in system_dicts:
+        if _uses_air_handler(system_dict):
+            system_dict.setdefault("extension", {})["FanMotorType"] = motor_type
+
+
 # Returns the HVAC distribution system based on the specified type
 # "air"
 # "hydronic"
